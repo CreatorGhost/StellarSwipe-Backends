@@ -182,6 +182,36 @@ export class SessionManagerService {
     this.logger.log(`Session revoked: ${sessionId}`);
   }
 
+  /**
+   * Revoke a single refresh token (logout). The token and the session it
+   * belongs to are deleted, so a later `refreshTokens()` call with it fails
+   * with 401. When `userId` is given, a token owned by another user is left
+   * untouched. Returns true when a live token was revoked.
+   */
+  async revokeRefreshToken(
+    refreshToken: string,
+    userId?: string,
+  ): Promise<boolean> {
+    if (!refreshToken) return false;
+    const key = `refresh:${this.hashToken(refreshToken)}`;
+    const raw = await this.cacheGet<string>(key);
+    if (!raw) return false;
+
+    let payload: { sessionId?: string; userId?: string };
+    try {
+      payload = JSON.parse(this.decrypt(raw));
+    } catch {
+      await this.cacheDelete(key);
+      return false;
+    }
+    if (userId && payload.userId !== userId) return false;
+
+    if (payload.sessionId) await this.deleteSession(payload.sessionId);
+    await this.cacheDelete(key);
+    this.logger.log(`Refresh token revoked for user ${payload.userId}`);
+    return true;
+  }
+
   /** Revoke all sessions for a user (logout everywhere / suspicious activity). */
   async deleteAllUserSessions(userId: string): Promise<void> {
     const sessions = await this.getUserSessions(userId);

@@ -139,20 +139,30 @@ export class AuthController {
     @ApiResponse({ status: 200, description: 'New token pair issued; the presented refresh token is now invalid' })
     @ApiResponse({ status: 401, description: 'Invalid, expired, revoked, or already-rotated refresh token' })
     @RateLimit({ tier: RateLimitTier.AUTH, limit: 10, window: 60 })
-    async refresh(@Body('refreshToken') refreshToken: string, @Req() req: Request) {
+    async refresh(@Body('refreshToken') refreshToken: string) {
         if (!refreshToken) {
             throw new BadRequestException('refreshToken is required');
         }
-        return this.sessionManager.rotateRefreshToken(refreshToken, req);
+        return this.sessionManager.refreshTokens(refreshToken);
     }
 
     @Post('logout')
+    @UseGuards(JwtAuthGuard)
+    @ApiBearerAuth()
     @HttpCode(HttpStatus.OK)
-    @ApiOperation({ summary: 'Revoke the current session' })
-    @ApiResponse({ status: 200, description: 'Session revoked' })
-    async logout(@Req() req: Request) {
-        const sessionId: string | undefined = (req as any).user?.sessionId;
-        if (sessionId) await this.sessionManager.deleteSession(sessionId);
+    @ApiOperation({ summary: 'Revoke the current session and its refresh token' })
+    @ApiResponse({ status: 200, description: 'Session and refresh token revoked; /auth/refresh with that token now returns 401' })
+    @ApiResponse({ status: 401, description: 'Missing, invalid or already-revoked access token' })
+    async logout(@Req() req: Request, @Body('refreshToken') refreshToken?: string) {
+        const user = (req as any).user as { id?: string; userId?: string; sessionId?: string } | undefined;
+        const userId = user?.id ?? user?.userId;
+        // Revoke the refresh token the client holds, if it sent one, and the
+        // session bound to this access token (which also drops that session's
+        // refresh token). Either way the refresh token stops working.
+        if (typeof refreshToken === 'string' && refreshToken) {
+            await this.sessionManager.revokeRefreshToken(refreshToken, userId);
+        }
+        if (user?.sessionId) await this.sessionManager.deleteSession(user.sessionId);
         return { message: 'Logged out successfully' };
     }
 
